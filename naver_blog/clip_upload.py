@@ -209,6 +209,21 @@ def upload(video: Path) -> None:
             print("네이버 로그인 화면이 떴어요. 이 창에서 로그인해 주세요 (로그인하면 자동으로 이어져요).")
             page.wait_for_url(lambda u: "nid.naver.com" not in u, timeout=300000)
             page.wait_for_timeout(3000)
+        # 로그인은 됐는데 '먼저 클립 프로필을 만들어주세요' 가 뜨면: 이 폴더에 저장된 로그인이 클립 채널이 없는 아이디다.
+        # [프로필 만들기]를 대신 누르면 엉뚱한 아이디에 새 채널이 생기므로 멈추고 알려 준다
+        try:
+            no_profile = "/signup" in page.url or page.get_by_text("클립 프로필을 만들어").count() > 0
+        except Exception:
+            no_profile = "/signup" in page.url
+        if no_profile:
+            log.append(f"클립 프로필 없음 화면: {page.url}")
+            save_log(page)
+            print("⚠ 클립 화면이 '먼저 클립 프로필을 만들어주세요' 라고 해요. [프로필 만들기]는 누르지 마세요.")
+            print("  이 폴더 프로그램에 저장된 네이버 로그인이 클립 채널이 있는 아이디와 달라요 (또는 로그인이 반쯤 풀렸어요).")
+            print("  → 이 폴더의 2_login.bat 을 눌러 이 블로그 아이디로 다시 로그인한 뒤 다시 해 주세요.")
+            input("  창을 닫으려면 엔터...")
+            browser.close()
+            return
 
         # 1) 업로드 → 동영상 업로드 → 파일 넣기
         put = False

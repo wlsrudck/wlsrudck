@@ -478,6 +478,11 @@ def load_config() -> dict:
         new = new.rstrip() + ("\n\n[broadcast]\n# 방송·연예 블로그: 링크가 있는 줄 = 방송 속 제품 글, 없는 줄 = 방송 정보 글 (끄려면 false)\n"
                               "enabled = true\n")
         new = new.replace('blog_name = "생활템 고르는 기준"', 'blog_name = "방송에 나온 그것"')
+    # 방송·연예 블로그는 상품을 팔지 않기로 했다 → 상품 글 끄기 (다시 쓰려면 config.toml 의 products = true)
+    m = re.search(r"(?ms)^\[broadcast\][^\[]*", new)
+    if m and re.search(r"(?m)^enabled\s*=\s*true", m.group(0)) and not re.search(r"(?m)^products\s*=", m.group(0)):
+        sec = re.sub(r"(?m)^(enabled\s*=\s*true.*)$", r"\1\nproducts = false  # 상품(방송 속 제품) 글은 쓰지 않음. 쓰려면 true", m.group(0), count=1)
+        new = new[:m.start()] + sec + new[m.end():]
     if new != text:
         (ROOT / "config.toml").write_text(new, encoding="utf-8")
         text = new
@@ -593,8 +598,11 @@ def main():
         af.update({"enabled": True, "entertainment": True, "mix": "trending", "gaps": False, "hot_issue": False})
         tr = info_cfg.setdefault("trending", {})
         tr.update({"map": BROADCAST_MAP, "map_only": True, "topics": BROADCAST_TOPICS})
-        print("[방송·연예 블로그 모드] 링크가 있는 줄 = 방송 속 제품 글, 없는 줄 = 방송 정보 글 (가십·사생활은 쓰지 않아요)")
+        print("[방송·연예 블로그 모드] " + ("링크가 있는 줄 = 방송 속 제품 글, 없는 줄 = 방송 정보 글"
+                                       if cfg.get("broadcast", {}).get("products", False) else "방송·연예 정보 글만 (상품 글 안 씀)")
+              + " (가십·사생활은 쓰지 않아요)")
     shop_cfg, shop_all = cfg, shop
+    products = broadcast and bool(cfg.get("broadcast", {}).get("products", False))
 
 
     if mode == "main" and not args.dry_run and not args.make_folders and cfg.get("autofill", {}).get("enabled", True):
@@ -605,7 +613,12 @@ def main():
             print(f"  (오늘의 이슈 확인 실패: {str(e).splitlines()[0][:80]})")
     rows = load_rows()
     pending = [r for r in rows if not (r.get("status") or "").strip()]
-    if shop.get("enabled") and shop.get("require_link", True):  # 제휴 링크가 없는 상품 글은 수익이 안 잡히므로 기다린다
+    if broadcast and not products:  # 상품 글을 쓰지 않는 방송·연예 블로그: 상품 줄은 건너뛴다
+        skip = [r["keyword"] for r in pending if is_product(r)]
+        if skip:
+            print(f"상품 글은 쓰지 않아서 {len(skip)}개를 건너뛰어요 (키워드 목록에서 지워도 돼요): " + ", ".join(skip[:5]))
+        pending = [r for r in pending if not is_product(r)]
+    if shop.get("enabled") and shop.get("require_link", True) and not (broadcast and not products):  # 제휴 링크가 없는 상품 글은 수익이 안 잡히므로 기다린다
         has = lambda r: bool((r.get("link") or "").strip())
         waiting = [r["keyword"] for r in pending if not has(r) and (not broadcast or is_product(r))]
         if waiting:

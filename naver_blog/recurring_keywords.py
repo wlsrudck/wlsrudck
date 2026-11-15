@@ -187,7 +187,9 @@ IDEAS = """오늘은 {today}입니다. 이 블로그 주제: {topic}
 오늘부터 4주 안에 '매년 이 시기에 검색이 몰리는' 키워드를 20~25개 뽑아 주세요. why·when 은 짧게(20자 안팎).
 - 법·제도로 날짜가 정해진 일정(세금 고지·신고, 지원금 신청·지급, 연말정산 준비, 보험료 정산 등), 계절·날씨 대비, 연례 행사·기념일,
   매년 바뀌는 기준·요금 발표, 정기 방송·시상식 등. 그해에만 있었던 사건·사람 이야기는 넣지 않습니다.
-- 사람들이 검색창에 칠 짧은 말로, 연도가 들어가면 올해 연도로. source 에는 '연례 일정'이라고 적습니다."""
+- 사람들이 검색창에 실제로 많이 치는 짧은 말(2~3 낱말)로. '겨울철 난방비 절약법'처럼 글 제목 같은 말은 검색이 거의 없으니
+  '난방비 절약', '난방비 지원'처럼 실제로 치는 말로. 뜨는 달에 한 달 검색이 수천 번은 될 만한 것을 고릅니다.
+  연도가 들어가면 올해 연도로. source 에는 '연례 일정'이라고 적습니다."""
 
 
 def brainstorm(desc: str, cfg: dict) -> list[dict]:
@@ -273,6 +275,9 @@ def docs_label(n) -> str:
     return f"🔥 글 {n}개 (선점)" if n < 300 else f"글 {n:,}개 (적음)" if n < 2000 else f"글 {n:,}개"
 
 
+MIN_PEAK = 300  # 뜨는 달 예상 검색량이 이보다 적으면 뺀다
+
+
 def season_check(picks: list[dict], keys: dict) -> None:
     """데이터랩 24달: 다시 뜰 달(다음 달 또는 이번 달)이 작년에도 평소보다 높았는지 → r['season'] 설명"""
     from evergreen_keywords import _month_keys, _months, datalab_trends
@@ -295,6 +300,9 @@ def season_check(picks: list[dict], keys: dict) -> None:
         r["rise_years"] = 0
         hits = [f"{m[:4]}년 {int(m[5:])}월 {v / avg:.1f}배" for m, v in zip(months, s) if int(m[5:]) in targets and v / avg >= 1.3]
         r["season"] = ("작년에도 올랐음: " + ", ".join(hits)) if hits else "작년엔 뚜렷하지 않음"
+        cur = s[-1] / avg or 0.01  # 이번 달(검색량을 잰 때)의 배수
+        peak = max([v / avg for m, v in zip(months, s) if int(m[5:]) in targets] or [cur])
+        r["peak_x"] = min(max(peak / cur, 1.0), 20.0)  # 뜨는 달에 지금보다 몇 배 (작년 기준)
         r["rise_years"] = len({h[:4] for h in hits})
 
 
@@ -360,16 +368,29 @@ def main():
         if not picks:
             print("데이터랩으로 매년 반복이 확인된 키워드가 없어요.")
             return
+    # 확실히 다시 떠도 뜬 달 검색이 몇십 건이면 쓸 이유가 없다 → 예상 최고 검색량(지금 검색량 × 작년에 오른 배수)으로 거른다
+    for p in picks:
+        if p.get("volume"):
+            p["peak"] = int(p["volume"] * p.get("peak_x", 1.0))
+    small = [p for p in picks if p.get("peak") is not None and p["peak"] < MIN_PEAK]
+    if small:
+        print(f"뜨는 달에도 월 {MIN_PEAK}번 안 될 키워드 {len(small)}개는 뺐어요 (예: "
+              + ", ".join(f"{p['keyword']} 약 {p['peak']}" for p in small[:3]) + ")")
+        picks = [p for p in picks if p not in small]
+        if not picks:
+            print("다시 뜨긴 해도 검색이 너무 적은 것뿐이에요. 다른 날 다시 해 보세요.")
+            return
     for p in picks:  # 확실도: 어드바이저에 몇 해 나왔나 + 데이터랩에서 몇 해 같은 달에 올랐나
         adv = len(seen.get(p["source"], {}).get("years", ())) or (2 if datalab_only else 1)
         score = adv + p.get("rise_years", 0)
         p["sure"] = "★★★ 거의 확실" if score >= 4 else "★★ 높음" if score >= 3 else "★ 가능성 있음"
-    picks.sort(key=lambda p: -len(p["sure"]))
+    picks.sort(key=lambda p: (-len(p["sure"]), -(p.get("peak") or 0)))
     print(f"\n다시 뜰 키워드 {len(picks)}개 (지금 써 두면 그때 검색에 이미 올라가 있어요)")
     print("  확실도 = " + ("데이터랩에서 같은 달에 오른 해 수 (★★★ = 2년 연속, ★★ = 1년)" if datalab_only else
                           "작년·재작년 어드바이저에 나온 해 수 + 데이터랩에서 같은 달에 오른 해 수 (★★★ = 2년 연속 확인)"))
     for i, p in enumerate(picks, 1):
-        vol = f"월 {p['volume']:,}" if p.get("volume") else "검색량 ?"
+        vol = (f"지금 월 {p['volume']:,} → 뜨는 달 약 {p['peak']:,}" if p.get("peak") else f"월 {p['volume']:,}") \
+            if p.get("volume") else "검색량 ?"
         print(f"  {i:2d}. [{p['sure']}] {p['keyword']}  — {p['when']} / {vol} / {p.get('season', '')}")
         print(f"      작년: {p['source']} · {p['why']}")
     ans = input("\nkeywords.csv에 넣을 번호 (예: 1,3,5 / 0 = 넣지 않음): ").strip()

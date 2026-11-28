@@ -1,5 +1,7 @@
-"""다시 뜰 키워드: 작년·재작년 '이맘때(앞으로 4주)' 크리에이터 어드바이저에서 실제로 뜬 검색어를 읽어,
-매년 같은 시기에 다시 뜨는 것만 골라 올해 키워드로 바꿔 준다 (30_recurring_keywords.bat / 창의 [다시 뜰 키워드]).
+"""터지기 전 선점 키워드 (30_recurring_keywords.bat / 창의 [터지기 전 선점 키워드]).
+앞으로 3달 안에 매년 터지는 큰 키워드를 찾아 언제 터질지(D-몇 일) 보여 주고, 그 뒤에 이어서 터지는 '한 단어 더 붙은 말'과
+'방향을 뒤집은 말'(안 됐을 때·놓쳤을 때·반대 결과)을 찾아 작년 하루 단위 기록으로 정말 그 순서로 터졌는지 확인한다.
+남들이 큰 키워드에 몰릴 때, 터지기 전에 글이 거의 없는 말을 먼저 써 두는 것.
 
 판단 순서
 1) 작년·재작년 같은 날짜들의 주제별 인기 유입 검색어 (어드바이저 데이터. 날짜만 바꿔 읽는다)
@@ -21,8 +23,9 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).parent
-WEEKS = 4        # 앞으로 몇 주 동안 뜰 것을 찾을지
-STEP_DAYS = 3    # 그 기간 안에서 며칠 간격으로 읽을지 (요청 수를 줄이려고)
+WEEKS = 13       # 앞으로 몇 주 동안 터질 것을 찾을지 (하루 뒤 ~ 3달 뒤)
+STEP_DAYS = 7    # 어드바이저를 며칠 간격으로 읽을지 (요청 수를 줄이려고)
+LOOK_DAYS = WEEKS * 7
 
 
 from generate import STRICT  # noqa: E402
@@ -43,7 +46,7 @@ class Picks(BaseModel):
     picks: list[Pick] = Field(description="좋은 순으로 최대 25개. 매년 반복되지 않는 것은 넣지 않는다")
 
 
-PROMPT = """아래는 작년(또는 재작년) 오늘부터 4주 동안 네이버 블로그 검색으로 실제 많이 들어온 검색어들입니다.
+PROMPT = """아래는 작년(또는 재작년) 오늘부터 3달 동안 네이버 블로그 검색으로 실제 많이 들어온 검색어들입니다.
 괄호 안은 (몇 번 나왔는지, 몇 해에 나왔는지)입니다. 이 블로그 주제: {topic}
 이 블로그 카테고리: {cats}
 
@@ -92,7 +95,7 @@ def blog_categories(cfg: dict) -> list[str]:
 
 
 def read_past(blog_id: str, topics: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
-    """{키워드: {'n': 나온 횟수, 'years': {해}}}, {키워드: 주제}. 작년·재작년 앞으로 4주를 STEP_DAYS 간격으로"""
+    """{키워드: {'n': 나온 횟수, 'years': {해}}}, {키워드: 주제}. 작년·재작년 앞으로 WEEKS 주를 STEP_DAYS 간격으로"""
     from playwright.sync_api import sync_playwright
 
     from login import STATE_PATH
@@ -184,7 +187,7 @@ def judge(seen: dict, desc: str, cfg: dict) -> list[dict]:
 
 IDEAS = """오늘은 {today}입니다. 이 블로그 주제: {topic}
 이 블로그 카테고리: {cats} (키워드마다 가장 맞는 것 하나를 category 에)
-오늘부터 4주 안에 '매년 이 시기에 검색이 몰리는' 키워드를 20~25개 뽑아 주세요. why·when 은 짧게(20자 안팎).
+오늘부터 3달 안에 '매년 이 시기에 검색이 몰리는' 키워드를 20~25개 뽑아 주세요. why·when 은 짧게(20자 안팎).
 - 법·제도로 날짜가 정해진 일정(세금 고지·신고, 지원금 신청·지급, 연말정산 준비, 보험료 정산 등), 계절·날씨 대비, 연례 행사·기념일,
   매년 바뀌는 기준·요금 발표, 정기 방송·시상식 등. 그해에만 있었던 사건·사람 이야기는 넣지 않습니다.
 - 사람들이 검색창에 실제로 많이 치는 짧은 말(2~3 낱말)로. '겨울철 난방비 절약법'처럼 글 제목 같은 말은 검색이 거의 없으니
@@ -193,7 +196,7 @@ IDEAS = """오늘은 {today}입니다. 이 블로그 주제: {topic}
 
 
 def brainstorm(desc: str, cfg: dict) -> list[dict]:
-    """어드바이저에 작년 데이터가 없을 때: 앞으로 4주에 매년 몰리는 키워드 후보 (데이터랩으로 확인할 것)"""
+    """어드바이저에 작년 데이터가 없을 때: 앞으로 3달 안에 매년 몰리는 키워드 후보 (데이터랩으로 확인할 것)"""
     import anthropic
 
     from generate import _api_key
@@ -208,21 +211,77 @@ def brainstorm(desc: str, cfg: dict) -> list[dict]:
 class Next(BaseModel):
     model_config = STRICT
     keyword: str = Field(description="그 일이 터진 뒤 사람들이 이어서 칠 검색어 (짧게)")
+    kind: str = Field(description="'다음' (한 단어 더 붙은 다음 궁금증) 또는 '뒤집기' (반대 결과·놓친·늦은·안 된·빠진 사람 쪽)")
     why: str = Field(description="언제·왜 이걸 찾게 되는지 한 줄")
 
 
 class Nexts(BaseModel):
     model_config = STRICT
-    items: list[Next] = Field(description="12개 안팎")
+    items: list[Next] = Field(description="16개 안팎 (다음 10개, 뒤집기 6개쯤)")
 
 
 NEXT = """'{base}' 이(가) 다가오면(또는 발표·고지·방송되면) 사람들이 이어서 검색할 '다음 궁금증'을 예상해 주세요. 오늘: {today}
 - 받고 나서 / 안 됐을 때 / 기한·날짜 / 계산·금액 / 신청·이의신청·분납·환급 / 나는 해당되나 / 바뀐 점 / 문제가 생겼을 때 같은 갈래로.
 - 지금은 검색이 거의 없어도 그때 갑자기 몰릴 말이 좋습니다. 큰 키워드를 그대로 되풀이하지 말고 구체적인 궁금증으로.
+- 방향을 뒤집은 말도 6개쯤 (kind='뒤집기'): 남들은 다 좋은 쪽(받는 법·당첨·환급)을 쓸 때, 반대 쪽 사람이 치는 말.
+  반대 결과(환급 → 추가 납부·토해내는 이유), 놓친 사람(기한 지나면·못 했을 때), 늦은 사람(분납·연장), 안 된 사람(탈락·환수·부적격·이의신청),
+  빠진 사람(대상 아닐 때·제외 기준). 실제로 그런 사람이 생기는 일일 때만.
 - 사람 이야기·논란·정치는 넣지 않습니다."""
 
 
-def derived(base: str, cfg: dict, keys: dict) -> list[dict]:
+def _ly(d: dt.date) -> dt.date:
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:  # 2월 29일
+        return d.replace(year=d.year - 1, day=28)
+
+
+def _core(kw: str) -> str:
+    """'2026 연말정산' → '연말정산' (연도가 붙은 말은 작년 기록이 없다)"""
+    return re.sub(r"20\d\d\s*년?\s*", "", kw).strip() or kw
+
+
+def _daily(words: list[str], keys: dict) -> dict[str, dict[str, float]]:
+    """지난 400일 하루 단위 데이터랩 기록 (못 읽으면 빈 dict)"""
+    from evergreen_keywords import datalab_series
+    today = dt.date.today()
+    try:
+        return datalab_series(list(dict.fromkeys(words)), keys, (today - dt.timedelta(days=400)).isoformat(),
+                              (today - dt.timedelta(days=1)).isoformat(), "date")
+    except Exception:
+        return {}
+
+
+def _peak(series: dict[str, float], lo: dt.date, hi: dt.date) -> tuple[dt.date | None, float]:
+    """lo~hi 사이 최고점 날짜와 '평소(1년 중앙값)의 몇 배'"""
+    pts = [(dt.date.fromisoformat(k[:10]), v) for k, v in series.items() if lo <= dt.date.fromisoformat(k[:10]) <= hi]
+    if not pts or not any(v for _, v in pts):
+        return None, 0.0
+    vals = sorted(series.values())
+    med = vals[len(vals) // 2]
+    d, v = max(pts, key=lambda x: x[1])
+    return d, (v / med if med else RISE_FROM_ZERO)  # 평소엔 0이던 말이 확 뜬 것
+
+
+RISE_FROM_ZERO = 99.0
+
+
+def rise_label(x: float) -> str:
+    return "평소엔 거의 없다가 급등" if x >= RISE_FROM_ZERO else f"평소 {x:.0f}배"
+
+
+def peak_days(picks: list[dict], keys: dict) -> None:
+    """작년 하루 단위 기록에서 '오늘부터 3달' 사이 최고점 → 올해 언제 터질지 (r['d_day'], r['peak_ly'], r['peak_rise'])"""
+    lo = _ly(dt.date.today())
+    hi = lo + dt.timedelta(days=LOOK_DAYS)
+    got = _daily([_core(r["keyword"]) for r in picks], keys)
+    for r in picks:
+        d, x = _peak(got.get(_core(r["keyword"]), {}), lo, hi)
+        if d and x >= 2:
+            r["peak_ly"], r["peak_rise"], r["d_day"] = d, x, (d - lo).days
+
+
+def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) -> list[dict]:
     """선점 키워드: base 가 터진 뒤 이어서 검색될 파생 키워드 + 지금 블로그 글이 얼마나 있나(적을수록 나 혼자 걸린다)"""
     import anthropic
 
@@ -235,7 +294,7 @@ def derived(base: str, cfg: dict, keys: dict) -> list[dict]:
             model=cfg["writing"]["model"], max_tokens=8000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
             output_format=Nexts, messages=[{"role": "user", "content": NEXT.format(base=base, today=dt.date.today())}])
         for n in (res.parsed_output.items if res.parsed_output else []):
-            cands.setdefault(n.keyword.strip(), "예상: " + n.why)
+            cands.setdefault(n.keyword.strip(), ("뒤집기: " if "뒤집" in n.kind else "예상: ") + n.why)
     except Exception as e:
         print(f"  (다음 궁금증 예상 실패: {str(e).splitlines()[0][:60]})")
     core = re.sub(r"20\d\d\s*년?\s*", "", base).strip()
@@ -262,10 +321,23 @@ def derived(base: str, cfg: dict, keys: dict) -> list[dict]:
             except Exception:
                 docs = None
         v = vols.get(kw) or (None, "")
-        out.append({"keyword": kw, "why": why, "docs": docs, "volume": v[0], "comp": v[1]})
-    # 블로그 글이 적은 것(선점), 그다음 예상한 것, 검색량 순
-    out.sort(key=lambda r: (r["docs"] if r["docs"] is not None else 10 ** 6, not r["why"].startswith("예상"),
-                            -(r["volume"] or 0)))
+        out.append({"keyword": kw, "why": why, "docs": docs, "volume": v[0], "comp": v[1], "proof": ""})
+    # 작년 하루 단위 기록으로 확인: base 가 터진 뒤(또는 앞으로 3달 사이) 이 말도 정말 크게 터졌나, 며칠 뒤였나
+    today = dt.date.today()
+    if base_peak:
+        lo, hi = base_peak - dt.timedelta(days=10), min(base_peak + dt.timedelta(days=75), today - dt.timedelta(days=1))
+    else:
+        lo = _ly(today)
+        hi = lo + dt.timedelta(days=LOOK_DAYS)
+    got = _daily([r["keyword"] for r in out], keys)
+    for r in out:
+        d, x = _peak(got.get(r["keyword"], {}), lo, hi)
+        if d and x >= 3 and (not base_peak or d >= base_peak - dt.timedelta(days=2)):
+            this = d + (dt.date(d.year + 1, 1, 1) - dt.date(d.year, 1, 1))
+            lag = f"'{_core(base)}' 최고점 {(d - base_peak).days}일 뒤 " if base_peak else f"{d.month}월 {d.day}일 "
+            r["proof"] = f"✔ 작년 확인: {lag}{rise_label(x)} → 올해 {this.month}월 {this.day}일쯤"
+    # 작년에 정말 터진 것 먼저, 그 안에서 블로그 글이 적은 순 (적을수록 나 혼자 걸린다)
+    out.sort(key=lambda r: (not r["proof"], r["docs"] if r["docs"] is not None else 10 ** 6, -(r["volume"] or 0)))
     return [r for r in out if r["docs"] is None or r["docs"] < 5000]
 
 
@@ -316,7 +388,7 @@ def main():
         print("쇼핑(상품) 블로그는 이 기능을 쓰지 않아요.")
         return
     topics, mapping, desc = blog_topic_setup(cfg)
-    print(f"작년·재작년 '오늘부터 {WEEKS}주' 동안 뜬 검색어를 읽는 중... (주제 {len(topics)}개, 2~4분)")
+    print(f"작년·재작년 '오늘부터 3달' 동안 뜬 검색어를 읽는 중... (주제 {len(topics)}개, 2~4분)")
     try:
         seen, topic_of = read_past(cfg["naver"]["blog_id"], topics)
     except Exception as e:
@@ -326,7 +398,7 @@ def main():
     datalab_only = not seen
     if datalab_only:
         print("작년 어드바이저 데이터가 없어서, 데이터랩(지난 2년 월별 검색 기록)으로 판단해요.")
-        print("앞으로 4주에 매년 몰리는 키워드 후보 고르는 중 (Claude)...")
+        print("앞으로 3달 안에 매년 몰리는 키워드 후보 고르는 중 (Claude)...")
     else:
         print(f"작년 이맘때 검색어 {len(seen)}개 → 매년 다시 뜨는 것만 고르는 중 (Claude)...")
     picks = []
@@ -363,6 +435,7 @@ def main():
             p["volume"], p["comp"] = v
             p["grade"] = grade(p["volume"], None, p["comp"])
     season_check(picks, keys)
+    peak_days(picks, keys)
     if datalab_only:  # 데이터랩에서 한 번도 같은 달에 오르지 않은 것은 '매년 반복'의 근거가 없어 뺀다
         picks = [p for p in picks if p.get("rise_years", 0) >= 1]
         if not picks:
@@ -384,14 +457,16 @@ def main():
         adv = len(seen.get(p["source"], {}).get("years", ())) or (2 if datalab_only else 1)
         score = adv + p.get("rise_years", 0)
         p["sure"] = "★★★ 거의 확실" if score >= 4 else "★★ 높음" if score >= 3 else "★ 가능성 있음"
-    picks.sort(key=lambda p: (-len(p["sure"]), -(p.get("peak") or 0)))
-    print(f"\n다시 뜰 키워드 {len(picks)}개 (지금 써 두면 그때 검색에 이미 올라가 있어요)")
+    picks.sort(key=lambda p: (p.get("d_day") is None, p.get("d_day", 999), -len(p["sure"]), -(p.get("peak") or 0)))
+    print(f"\n앞으로 터질 큰 키워드 {len(picks)}개 (가까운 순 · 지금 써 두면 그때 검색에 이미 올라가 있어요)")
     print("  확실도 = " + ("데이터랩에서 같은 달에 오른 해 수 (★★★ = 2년 연속, ★★ = 1년)" if datalab_only else
                           "작년·재작년 어드바이저에 나온 해 수 + 데이터랩에서 같은 달에 오른 해 수 (★★★ = 2년 연속 확인)"))
     for i, p in enumerate(picks, 1):
         vol = (f"지금 월 {p['volume']:,} → 뜨는 달 약 {p['peak']:,}" if p.get("peak") else f"월 {p['volume']:,}") \
             if p.get("volume") else "검색량 ?"
-        print(f"  {i:2d}. [{p['sure']}] {p['keyword']}  — {p['when']} / {vol} / {p.get('season', '')}")
+        dd = (f"D-{p['d_day']} (작년 {p['peak_ly'].month}월 {p['peak_ly'].day}일 최고, {rise_label(p['peak_rise'])})"
+              if p.get("d_day") is not None else f"{p['when']} (날짜는 예상)")
+        print(f"  {i:2d}. [{p['sure']}] {p['keyword']}  — {dd} / {vol} / {p.get('season', '')}")
         print(f"      작년: {p['source']} · {p['why']}")
     ans = input("\nkeywords.csv에 넣을 번호 (예: 1,3,5 / 0 = 넣지 않음): ").strip()
     nums = [int(x) for x in re.findall(r"\d+", ans) if 1 <= int(x) <= len(picks)]
@@ -402,28 +477,29 @@ def main():
     save_rows(rows + [{"keyword": picks[n - 1]["keyword"], "memo": f"{QUESTION_PREFIX} {picks[n - 1]['when']}에 다시 검색됨 — "
                        f"{picks[n - 1]['why']}", "status": "", "category": picks[n - 1]["category"]} for n in nums])
     print(f"{len(nums)}개를 keywords.csv 에 넣었어요.")
-    if input("\n고른 키워드가 터진 뒤 이어서 검색될 '선점 키워드'도 찾을까요? (엔터 = 예 / 0 = 아니오): ").strip() == "0":
-        return
-    for n in nums[:3]:
+    print("\n이제 진짜 황금키워드: 고른 키워드가 터진 뒤 이어서 터질 말·방향을 뒤집은 말을 찾아요.")
+    for n in nums[:5]:
         base = picks[n - 1]["keyword"]
-        print(f"\n[{base}] 이후에 몰릴 파생 키워드 찾는 중 (예상 + 자동완성 + 연관 검색어, 블로그 글 수 확인)...")
-        ds = derived(base, cfg, keys)
+        print(f"\n[{base}] 다음 말·뒤집은 말 찾는 중 (예상 + 자동완성 + 연관 검색어 → 작년 하루 단위 기록으로 확인)...")
+        ds = derived(base, cfg, keys, picks[n - 1].get("peak_ly"))
         if not ds:
             print("  찾지 못했어요.")
             continue
         for i, d in enumerate(ds, 1):
             vol = f"월 {d['volume']:,}" if d.get("volume") else "검색 아직 적음"
             print(f"  {i:2d}. {d['keyword']}  — {docs_label(d['docs'])} / {vol} / {d['why'][:40]}")
-        ans = input("  넣을 번호 (예: 1,2 / 엔터 = 🔥 선점 표시된 것 전부 / 0 = 안 넣음): ").strip()
+            print(f"        {d['proof'] or '? 작년 기록으로는 확인 안 됨 (예상)'}")
+        ans = input("  넣을 번호 (예: 1,2 / 엔터 = 작년 확인됐고 글 2천 개 미만 + 🔥 선점 전부 / 0 = 안 넣음): ").strip()
         if ans == "0":
             continue
         idx = [int(x) for x in re.findall(r"\d+", ans) if 1 <= int(x) <= len(ds)] if ans else \
-              [i for i, d in enumerate(ds, 1) if d["docs"] is not None and d["docs"] < 300]
+              [i for i, d in enumerate(ds, 1) if d["docs"] is not None and (d["docs"] < 300 or (d["proof"] and d["docs"] < 2000))]
         if not idx:
             continue
         rows = load_rows()
         have = {kw_key(r["keyword"]) for r in rows}
-        new = [{"keyword": ds[i - 1]["keyword"], "memo": f"{QUESTION_PREFIX} {base} 이후에 몰릴 질문 — {ds[i - 1]['why']}",
+        new = [{"keyword": ds[i - 1]["keyword"], "memo": f"{QUESTION_PREFIX} {base} 이후에 몰릴 질문 — {ds[i - 1]['why']}"
+                + (f" ({ds[i - 1]['proof'][2:]})" if ds[i - 1]["proof"] else ""),
                 "status": "", "category": picks[n - 1]["category"]} for i in idx
                if kw_key(ds[i - 1]["keyword"]) not in have]
         save_rows(rows + new)

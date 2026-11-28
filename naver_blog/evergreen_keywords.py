@@ -60,9 +60,9 @@ def _months() -> tuple[str, str]:
     return start.isoformat(), end.isoformat()
 
 
-def datalab_trends(keywords: list[str], keys: dict) -> dict[str, list[float]]:
-    """{키워드: 지난 24달 월별 검색 비율}. 데이터랩을 못 쓰면 빈 dict.
-    한 번에 5개까지 묻는다. 비율은 묶음 안에서 매겨지지만 한 키워드 안의 흐름(고른지, 몰리는지)을 보는 데는 문제없다."""
+def datalab_series(keywords: list[str], keys: dict, start: str, end: str, unit: str = "month") -> dict[str, dict[str, float]]:
+    """{키워드: {기간: 검색 비율}}. unit = month / week / date. 데이터랩을 못 쓰면 빈 dict.
+    한 번에 5개까지 묻는다. 비율은 묶음 안에서 매겨지지만 한 키워드 안의 흐름(언제 몰리는지)을 보는 데는 문제없다."""
     # 데이터랩 전용 키(네이버 개발자센터에서 따로 만든 것)가 있으면 먼저, 없으면 검색 API 키로 시도
     pairs = [(keys.get(a, ""), keys.get(b, "")) for a, b in
              (("datalab_client_id", "datalab_client_secret"), ("search_client_id", "search_client_secret"))]
@@ -70,12 +70,11 @@ def datalab_trends(keywords: list[str], keys: dict) -> dict[str, list[float]]:
              for u, ih, sh in DATALAB_URLS]
     if not tries:
         return {}
-    start, end = _months()
-    out: dict[str, list[float]] = {}
+    out: dict[str, dict[str, float]] = {}
     url_ok = None
     for i in range(0, len(keywords), 5):
         chunk = keywords[i:i + 5]
-        body = json.dumps({"startDate": start, "endDate": end, "timeUnit": "month",
+        body = json.dumps({"startDate": start, "endDate": end, "timeUnit": unit,
                            "keywordGroups": [{"groupName": k, "keywords": [k]} for k in chunk]}).encode()
         for url, id_h, secret_h, cid, sec in ([url_ok] if url_ok else tries):
             req = urllib.request.Request(url, data=body, method="POST", headers={
@@ -91,13 +90,19 @@ def datalab_trends(keywords: list[str], keys: dict) -> dict[str, list[float]]:
                 raise
             url_ok = (url, id_h, secret_h, cid, sec)
             for res in data.get("results", []):
-                months = {d["period"][:7]: float(d["ratio"]) for d in res.get("data", [])}
-                out[res.get("title", "")] = [months.get(m, 0.0) for m in _month_keys(start)]
+                out[res.get("title", "")] = {d["period"]: float(d["ratio"]) for d in res.get("data", [])}
             break
         if not url_ok:
             return {}
         time.sleep(0.2)
     return out
+
+
+def datalab_trends(keywords: list[str], keys: dict) -> dict[str, list[float]]:
+    """{키워드: 지난 24달 월별 검색 비율}. 데이터랩을 못 쓰면 빈 dict."""
+    start, end = _months()
+    got = datalab_series(keywords, keys, start, end, "month")
+    return {k: [{p[:7]: v for p, v in d.items()}.get(m, 0.0) for m in _month_keys(start)] for k, d in got.items()}
 
 
 def _month_keys(start: str) -> list[str]:
@@ -313,7 +318,7 @@ def main():
         print("이 씨앗에서는 글이 덜 쓰인 평생 키워드가 없었어요. 엔터(자동)로 하면 여러 주제를 돌아가며 찾아요.")
         return
     if not rows:
-        print("씨앗을 바꿔 가며 찾아도 글이 덜 쓰인 평생 키워드가 없었어요. [다시 뜰 키워드]나 [지금 뜨는 키워드]를 써 보세요.")
+        print("씨앗을 바꿔 가며 찾아도 글이 덜 쓰인 평생 키워드가 없었어요. [터지기 전 선점 키워드]나 [지금 뜨는 키워드]를 써 보세요.")
         return
 
     print()

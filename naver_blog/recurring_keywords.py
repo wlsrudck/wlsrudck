@@ -235,7 +235,7 @@ NEXT = """'{base}' 이(가) 다가오면(또는 발표·고지·방송되면) �
 
 # 실제로 치는 말을 더 모으려고 자동완성에 '큰 키워드 + 이 말'을 넣어 본다 (다음 말·뒤집은 말 둘 다 걸리게)
 SUGGEST_HINTS = ["조회", "기간", "날짜", "신청", "안되면", "결과"]
-MIN_SEARCH = 100  # 작년 기록으로 확인 안 된 말은 지금 검색이 이만큼은 있어야 남긴다 (검색 0 + 글 0 은 황금이 아니라 빈 땅)
+MIN_SEARCH = 100  # 지금 검색이 이만큼 있으면 '중박', 적으면 '베팅' (터지면 대박, 아니면 꽝 — 빼지 않고 표시만)
 
 
 def _ly(d: dt.date) -> dt.date:
@@ -350,21 +350,18 @@ def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) 
     # 작년에 정말 터진 것 먼저, 그 안에서 블로그 글이 적은 순 (적을수록 나 혼자 걸린다)
     if vols is not None:
         print(f"  검색량 확인: 후보 {len(out)}개 중 {sum(1 for r in out if r['volume'] is not None)}개에 숫자가 나왔어요")
-    def typed(r: dict) -> bool:
-        """검색량 숫자가 안 나온 말: 자동완성에 그대로 뜨면 사람들이 실제로 치는 말이다"""
-        if r["why"].startswith(("자동완성", "연관")):
-            return True
-        k = r["keyword"].replace(" ", "")
-        return any(q.replace(" ", "") == k for q in naver_suggest(r["keyword"], 10))
-
-    empty = [] if vols is None else [r for r in out if not r["proof"] and (
-        (r["volume"] is not None and r["volume"] < MIN_SEARCH) or (r["volume"] is None and not typed(r)))]
-    if empty:
-        print(f"  검색이 거의 없는 말 {len(empty)}개는 뺐어요 (글이 적어도 찾는 사람이 없으면 소용없어요. 예: "
-              + ", ".join(r["keyword"] for r in empty[:3]) + ")")
-    out = [r for r in out if r not in empty]
-    out.sort(key=lambda r: (not r["proof"], r["docs"] if r["docs"] is not None else 10 ** 6, -(r["volume"] or 0)))
-    return [r for r in out if r["docs"] is None or r["docs"] < 5000]
+    # 거르지 않고 나눈다: 검색이 아직 없어도 글이 적은 말은 '터지면 대박, 아니면 꽝'인 베팅감이다
+    base_key = kw_key(_core(base))
+    out = [r for r in out if kw_key(r["keyword"]) != base_key]  # 큰 키워드 그 자체는 빼고
+    for r in out:
+        if r["proof"]:
+            r["tier"] = 0
+        elif (r["volume"] or 0) >= MIN_SEARCH:
+            r["tier"], r["proof"] = 1, "🟢 중박: 지금도 찾는 사람이 있는데 글이 적어요"
+        else:
+            r["tier"], r["proof"] = 2, "🎯 베팅: 아직 거의 안 찾는 말 — 터지면 나 혼자 대박, 아니면 꽝"
+    out.sort(key=lambda r: (r["tier"], r["docs"] if r["docs"] is not None else 10 ** 6, -(r["volume"] or 0)))
+    return [r for r in out if r["docs"] is None or r["docs"] < 5000][:20]
 
 
 def docs_label(n) -> str:
@@ -514,18 +511,18 @@ def main():
         for i, d in enumerate(ds, 1):
             vol = f"월 {d['volume']:,}" if d.get("volume") else "검색 아직 적음"
             print(f"  {i:2d}. {d['keyword']}  — {docs_label(d['docs'])} / {vol} / {d['why'][:40]}")
-            print(f"        {d['proof'] or '? 작년 기록으로는 확인 안 됨 (예상)'}")
-        ans = input("  넣을 번호 (예: 1,2 / 엔터 = 작년 확인됐고 글 2천 개 미만 + 🔥 선점 전부 / 0 = 안 넣음): ").strip()
+            print(f"        {d['proof']}")
+        ans = input("  넣을 번호 (예: 1,2 / 엔터 = ✔ 확인 글 2천 미만 + 🟢 중박 글 1천 미만 + 🎯 베팅 글 300 미만 / 0 = 안 넣음): ").strip()
         if ans == "0":
             continue
         idx = [int(x) for x in re.findall(r"\d+", ans) if 1 <= int(x) <= len(ds)] if ans else \
-              [i for i, d in enumerate(ds, 1) if d["docs"] is not None and (d["docs"] < 300 or (d["proof"] and d["docs"] < 2000))]
+              [i for i, d in enumerate(ds, 1) if d["docs"] is not None and d["docs"] < (2000, 1000, 300)[d["tier"]]]
         if not idx:
             continue
         rows = load_rows()
         have = {kw_key(r["keyword"]) for r in rows}
         new = [{"keyword": ds[i - 1]["keyword"], "memo": f"{QUESTION_PREFIX} {base} 이후에 몰릴 질문 — {ds[i - 1]['why']}"
-                + (f" ({ds[i - 1]['proof'][2:]})" if ds[i - 1]["proof"] else ""),
+                + f" ({ds[i - 1]['proof'][2:]})",
                 "status": "", "category": picks[n - 1]["category"]} for i in idx
                if kw_key(ds[i - 1]["keyword"]) not in have]
         save_rows(rows + new)

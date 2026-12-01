@@ -226,7 +226,13 @@ NEXT = """'{base}' 이(가) 다가오면(또는 발표·고지·방송되면) �
 - 방향을 뒤집은 말도 6개쯤 (kind='뒤집기'): 남들은 다 좋은 쪽(받는 법·당첨·환급)을 쓸 때, 반대 쪽 사람이 치는 말.
   반대 결과(환급 → 추가 납부·토해내는 이유), 놓친 사람(기한 지나면·못 했을 때), 늦은 사람(분납·연장), 안 된 사람(탈락·환수·부적격·이의신청),
   빠진 사람(대상 아닐 때·제외 기준). 실제로 그런 사람이 생기는 일일 때만.
-- 사람 이야기·논란·정치는 넣지 않습니다."""
+- 사람 이야기·논란·정치는 넣지 않습니다.
+- 모두 사람들이 검색창에 실제로 치는 2~4 낱말로. 글 제목·문장처럼 쓰면 검색이 0이라 쓸모가 없습니다.
+  (X '산타랠리 매도 타이밍 놓쳤을 때' → O '산타랠리 기간', X '연말정산 환급금을 언제 받을 수 있는지' → O '연말정산 환급일')"""
+
+# 실제로 치는 말을 더 모으려고 자동완성에 '큰 키워드 + 이 말'을 넣어 본다 (다음 말·뒤집은 말 둘 다 걸리게)
+SUGGEST_HINTS = ["조회", "기간", "날짜", "신청", "안되면", "결과"]
+MIN_SEARCH = 100  # 작년 기록으로 확인 안 된 말은 지금 검색이 이만큼은 있어야 남긴다 (검색 0 + 글 0 은 황금이 아니라 빈 땅)
 
 
 def _ly(d: dt.date) -> dt.date:
@@ -298,22 +304,23 @@ def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) 
     except Exception as e:
         print(f"  (다음 궁금증 예상 실패: {str(e).splitlines()[0][:60]})")
     core = re.sub(r"20\d\d\s*년?\s*", "", base).strip()
-    for q in naver_suggest(core, 10):
-        if q.replace(" ", "") != core.replace(" ", ""):
-            cands.setdefault(q, "자동완성(지금 실제로 치는 말)")
+    for hint in [""] + SUGGEST_HINTS:
+        for q in naver_suggest(f"{core} {hint}".strip(), 10 if not hint else 5):
+            if q.replace(" ", "") != core.replace(" ", "") and core.replace(" ", "") in q.replace(" ", ""):
+                cands.setdefault(q, "자동완성(지금 실제로 치는 말)")
     vols: dict = {}
     if keys.get("ad_access_license"):
         try:
-            vols, related = monthly_volumes(list(cands)[:20], keys, topic=core)
+            vols, related = monthly_volumes(list(cands)[:40], keys, topic=core)
             head = core.split()[0] if core.split() else core
             for name, v, c in related[:40]:
-                if head and head in name and name not in cands and len(cands) < 30:
+                if head and head in name and name not in cands and len(cands) < 50:
                     cands[name] = "연관 검색어"
                     vols[name] = (v, c)
         except Exception:
             pass
     out = []
-    for kw, why in list(cands.items())[:30]:
+    for kw, why in list(cands.items())[:50]:
         docs = None
         if keys.get("search_client_id"):
             try:
@@ -337,6 +344,11 @@ def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) 
             lag = f"'{_core(base)}' 최고점 {(d - base_peak).days}일 뒤 " if base_peak else f"{d.month}월 {d.day}일 "
             r["proof"] = f"✔ 작년 확인: {lag}{rise_label(x)} → 올해 {this.month}월 {this.day}일쯤"
     # 작년에 정말 터진 것 먼저, 그 안에서 블로그 글이 적은 순 (적을수록 나 혼자 걸린다)
+    empty = [r for r in out if not r["proof"] and (r["volume"] or 0) < MIN_SEARCH]
+    if empty:
+        print(f"  검색이 거의 없는 말 {len(empty)}개는 뺐어요 (글이 적어도 찾는 사람이 없으면 소용없어요. 예: "
+              + ", ".join(r["keyword"] for r in empty[:3]) + ")")
+    out = [r for r in out if r not in empty]
     out.sort(key=lambda r: (not r["proof"], r["docs"] if r["docs"] is not None else 10 ** 6, -(r["volume"] or 0)))
     return [r for r in out if r["docs"] is None or r["docs"] < 5000]
 

@@ -223,9 +223,12 @@ class Nexts(BaseModel):
 NEXT = """'{base}' 이(가) 다가오면(또는 발표·고지·방송되면) 사람들이 이어서 검색할 '다음 궁금증'을 예상해 주세요. 오늘: {today}
 - 받고 나서 / 안 됐을 때 / 기한·날짜 / 계산·금액 / 신청·이의신청·분납·환급 / 나는 해당되나 / 바뀐 점 / 문제가 생겼을 때 같은 갈래로.
 - 지금은 검색이 거의 없어도 그때 갑자기 몰릴 말이 좋습니다. 큰 키워드를 그대로 되풀이하지 말고 구체적인 궁금증으로.
-- 방향을 뒤집은 말도 6개쯤 (kind='뒤집기'): 남들은 다 좋은 쪽(받는 법·당첨·환급)을 쓸 때, 반대 쪽 사람이 치는 말.
-  반대 결과(환급 → 추가 납부·토해내는 이유), 놓친 사람(기한 지나면·못 했을 때), 늦은 사람(분납·연장), 안 된 사람(탈락·환수·부적격·이의신청),
-  빠진 사람(대상 아닐 때·제외 기준). 실제로 그런 사람이 생기는 일일 때만.
+- 방향을 뒤집은 말도 6개쯤 (kind='뒤집기'). 이미 있는 말 뒤에 꼬리를 붙이는 게 아니라, 먼저 '뒤집을 말'을 정해서 만듭니다:
+  1) '{base}' 안에서 방향을 정하는 낱말 하나를 찾습니다 (예: 난방비 '지원', 성적표 '발표', 카드 '공제', 연예대상 '수상', 13월의 '월급').
+  2) 그 낱말을 반대·다른 쪽으로 바꿉니다: 지원→환수·중복·제외 / 발표→오류·정정·이의신청 / 공제→제외·한도 초과·불인정 /
+     수상→불참·논란 없이 '무관·최다 노미' / 월급(환급)→추가 납부·토해냄.
+  3) 바꾼 말을 큰 키워드에 붙여 검색창에 치는 2~4 낱말로 (예: '난방비 지원 환수', '카드공제 제외 항목', '연말정산 추가납부').
+  why 맨 앞에 '지원→환수'처럼 무엇을 무엇으로 뒤집었는지 적습니다. 실제로 그런 사람이 생기는 일일 때만.
 - 사람 이야기·논란·정치는 넣지 않습니다.
 - 모두 사람들이 검색창에 실제로 치는 2~4 낱말로. 글 제목·문장처럼 쓰면 검색이 0이라 쓸모가 없습니다.
   (X '산타랠리 매도 타이밍 놓쳤을 때' → O '산타랠리 기간', X '연말정산 환급금을 언제 받을 수 있는지' → O '연말정산 환급일')"""
@@ -308,7 +311,7 @@ def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) 
         for q in naver_suggest(f"{core} {hint}".strip(), 10 if not hint else 5):
             if q.replace(" ", "") != core.replace(" ", "") and core.replace(" ", "") in q.replace(" ", ""):
                 cands.setdefault(q, "자동완성(지금 실제로 치는 말)")
-    vols: dict = {}
+    vols: dict | None = {} if keys.get("ad_access_license") else None  # None = 검색량을 못 봄 (그때는 거르지 않는다)
     if keys.get("ad_access_license"):
         try:
             vols, related = monthly_volumes(list(cands)[:40], keys, topic=core)
@@ -317,8 +320,9 @@ def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) 
                 if head and head in name and name not in cands and len(cands) < 50:
                     cands[name] = "연관 검색어"
                     vols[name] = (v, c)
-        except Exception:
-            pass
+        except Exception as e:
+            vols = None
+            print(f"  (검색량 확인 실패: {str(e).splitlines()[0][:80]} → 이번엔 검색량으로 거르지 않아요)")
     out = []
     for kw, why in list(cands.items())[:50]:
         docs = None
@@ -327,7 +331,7 @@ def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) 
                 docs = blog_doc_count(kw, keys)
             except Exception:
                 docs = None
-        v = vols.get(kw) or (None, "")
+        v = (vols or {}).get(kw) or (None, "")
         out.append({"keyword": kw, "why": why, "docs": docs, "volume": v[0], "comp": v[1], "proof": ""})
     # 작년 하루 단위 기록으로 확인: base 가 터진 뒤(또는 앞으로 3달 사이) 이 말도 정말 크게 터졌나, 며칠 뒤였나
     today = dt.date.today()
@@ -344,7 +348,17 @@ def derived(base: str, cfg: dict, keys: dict, base_peak: dt.date | None = None) 
             lag = f"'{_core(base)}' 최고점 {(d - base_peak).days}일 뒤 " if base_peak else f"{d.month}월 {d.day}일 "
             r["proof"] = f"✔ 작년 확인: {lag}{rise_label(x)} → 올해 {this.month}월 {this.day}일쯤"
     # 작년에 정말 터진 것 먼저, 그 안에서 블로그 글이 적은 순 (적을수록 나 혼자 걸린다)
-    empty = [r for r in out if not r["proof"] and (r["volume"] or 0) < MIN_SEARCH]
+    if vols is not None:
+        print(f"  검색량 확인: 후보 {len(out)}개 중 {sum(1 for r in out if r['volume'] is not None)}개에 숫자가 나왔어요")
+    def typed(r: dict) -> bool:
+        """검색량 숫자가 안 나온 말: 자동완성에 그대로 뜨면 사람들이 실제로 치는 말이다"""
+        if r["why"].startswith(("자동완성", "연관")):
+            return True
+        k = r["keyword"].replace(" ", "")
+        return any(q.replace(" ", "") == k for q in naver_suggest(r["keyword"], 10))
+
+    empty = [] if vols is None else [r for r in out if not r["proof"] and (
+        (r["volume"] is not None and r["volume"] < MIN_SEARCH) or (r["volume"] is None and not typed(r)))]
     if empty:
         print(f"  검색이 거의 없는 말 {len(empty)}개는 뺐어요 (글이 적어도 찾는 사람이 없으면 소용없어요. 예: "
               + ", ".join(r["keyword"] for r in empty[:3]) + ")")

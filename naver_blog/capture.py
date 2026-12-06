@@ -547,6 +547,15 @@ def contact_sheet(parts: list[Path]) -> Path:
     return out
 
 
+# 상품 판매 페이지 주소 (이런 곳만 상품 정보 정리·대표 사진·구매 링크를 묻는다)
+SHOP_URL = re.compile(r"smartstore\.naver|brand\.naver|shopping\.naver|brandconnect|shoppingconnect|naver\.me/|coupang|11st\.co|"
+                      r"gmarket|auction\.co|ssg\.com|lotteon|musinsa|oliveyoung|kurly|/products?/|/goods/", re.I)
+
+
+class _NotShop(Exception):
+    pass
+
+
 def main():
     url = sys.argv[1] if len(sys.argv) > 1 else ""
     if not url:
@@ -587,6 +596,8 @@ def main():
         try:
             dk = for_ddalkkak(files, files[0].parent)
             print(f"\n딸깍에 넣을 조각: {dk} ({len(list(dk.glob('*.jpg')))}장, 장마다 가볍게 줄였어요)")
+            if not SHOP_URL.search(url):  # 상품 페이지가 아니면 (일반 사이트·강의 페이지 등) 상품 정리·구매 링크는 묻지 않는다
+                raise _NotShop
             print("상세페이지 글자를 상품 정보로 정리하는 중 (Claude)...")
             got = product_photos(url, files[0].parent / "딸깍용_사진")
             if got:
@@ -603,6 +614,8 @@ def main():
                                                            encoding="utf-8-sig", newline="\r\n")
             print("→ '상품정보_정리.txt' 를 열어 통째로 복사해서 딸깍 초안(주제) 칸에 붙여 넣으면 돼요."
                   + ("" if link else " (맨 위 '구매 링크' 줄에 링크를 직접 붙여 넣어 주세요)"))
+        except _NotShop:
+            pass
         except Exception as e:
             print(f"(딸깍용 만들기 실패: {str(e).splitlines()[0][:80]})")
     try:

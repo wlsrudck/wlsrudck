@@ -7,6 +7,7 @@ output/내_글_목록.csv (번호, 날짜, 제목, 주소, 카테고리 번호) 
 
 import csv
 import json
+import html
 import re
 import time
 import urllib.parse
@@ -34,7 +35,7 @@ def _page(blog_id: str, page: int) -> tuple[list[dict], int]:
         total = int(m.group(1).replace(",", "")) if m else 0
     posts = []
     for it in items:
-        title = urllib.parse.unquote_plus(it.get("title", "")).strip()
+        title = html.unescape(urllib.parse.unquote_plus(it.get("title", ""))).strip()  # &#39; 같은 글자를 ' 로
         if it.get("logNo") and title:
             posts.append({"date": it.get("addDate", "").strip(), "title": title, "category": it.get("categoryNo", ""),
                           "url": f"https://blog.naver.com/{blog_id}/{it['logNo']}"})

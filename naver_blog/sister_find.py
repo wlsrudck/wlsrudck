@@ -74,6 +74,10 @@ def main():
         print(f"상대 블로그: {bid} ({'고객센터·방법 글' if kind == 'cs' else '매인·이슈 글'}) + 이 블로그의 함께 보면 좋은 글")
     else:
         print("이 블로그의 '함께 보면 좋은 글'을 찾아요.")
+    from google_index import saved_index_url
+    index_url = saved_index_url()
+    if not index_url:
+        print("(구글용 목록 글 주소가 아직 없어요. [구글용 글 목록 만들기]로 목록 글을 올리고 주소를 넣으면, 여기서도 끝에 붙여 줘요)")
     while True:
         q = input("\n딸깍 글 제목(또는 키워드)을 붙여 넣고 엔터 (끝내려면 그냥 엔터): ").strip()
         if not q:
@@ -104,6 +108,8 @@ def main():
             parts.append(f"{lead}\n▶ {title}\n{url}")
         elif bid:
             print("  (상대 블로그에는 이어서 볼 글이 아직 없어요)")
+        if index_url:  # 구글용 목록 글: 새 글마다 끝에 한 줄 (구글이 목록을 타고 다른 글까지 찾아간다)
+            parts.append(f"📚 {cfg['naver'].get('blog_name') or '내 블로그'} 전체 글 목록 보기\n{index_url}")
         if not parts:
             print("  붙일 만한 글을 찾지 못했어요.")
             continue
